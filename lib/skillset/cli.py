@@ -110,6 +110,7 @@ def parser():
         dest="claude_scope",
         product="Claude Code",
         directory=".claude",
+        project_help="manage Claude Code skills across this clone's worktrees",
     )
     claude_disable_parser = claude_commands.add_parser(
         "disable", help="disable a skillset for Claude Code"
@@ -120,6 +121,7 @@ def parser():
         dest="claude_scope",
         product="Claude Code",
         directory=".claude",
+        project_help="manage Claude Code skills across this clone's worktrees",
     )
     claude_list_parser = claude_commands.add_parser(
         "list", help="list Claude Code-enabled skillsets"
@@ -131,6 +133,7 @@ def parser():
         product="Claude Code",
         directory=".claude",
         default="all",
+        project_help="inspect Claude Code skills across this clone's worktrees",
     )
     augment_parser = commands.add_parser(
         "augment", help="manage Auggie-enabled skillsets"
@@ -209,6 +212,7 @@ def parser():
     # hidden command out of argparse's generated public choice list.
     commands.metavar = "{" + ",".join(commands.choices) + "}"
     hook_parser = commands.add_parser("_project-hook")
+    hook_parser.add_argument("--harness", choices=("codex", "claude"), default="codex")
     hook_parser.add_argument("old")
     hook_parser.add_argument("new")
     hook_parser.add_argument("flag")
@@ -261,9 +265,12 @@ def add_scope_options(
 
 def dispatch_locked_command(root, arguments, home_lock, lock_file, command_parser):
     if arguments.command == "_project-hook":
-        from .project import run_hook
+        from . import project
 
-        errors = run_hook(root, arguments.old, arguments.new, arguments.flag)
+        harness = project.CLAUDE if arguments.harness == "claude" else project.CODEX
+        errors = project.run_hook(
+            root, arguments.old, arguments.new, arguments.flag, harness=harness
+        )
         return report_command_errors(arguments.command, errors)
     elif arguments.command == "init":
         from .operations import init
@@ -311,15 +318,19 @@ def dispatch_locked_command(root, arguments, home_lock, lock_file, command_parse
         from . import claude
 
         if arguments.claude_command == "enable":
-            claude.enable(root, arguments.name, arguments.claude_scope)
+            errors = claude.enable(root, arguments.name, arguments.claude_scope)
         elif arguments.claude_command == "disable":
-            claude.disable(root, arguments.name, arguments.claude_scope)
+            errors = claude.disable(root, arguments.name, arguments.claude_scope)
         elif arguments.claude_command == "list":
-            claude.list_enabled(root, arguments.verbose, arguments.claude_scope)
+            errors = claude.list_enabled(
+                root, arguments.verbose, arguments.claude_scope,
+                advisory_lock_available=lock_file is not None,
+            )
         else:
             raise OperationalError(
                 f"unsupported Claude Code command: {arguments.claude_command}"
             )
+        return report_command_errors(arguments.command, errors)
     elif arguments.command == "augment":
         if arguments.augment_command == "enable":
             from .augment import enable
@@ -397,13 +408,9 @@ def run_managed_command(root, arguments, command_parser):
             from .doctor import doctor
 
             return doctor(root, fix=arguments.fix)
-        project_scope = (
-            arguments.command == "codex" and (
-                arguments.codex_scope == "project" or (
-                    arguments.codex_command == "list" and arguments.codex_scope == "all"
-                )
-            )
-        )
+        project_scope = arguments.command in {"codex", "claude"} and getattr(
+            arguments, f"{arguments.command}_scope"
+        ) in {"project", "all"}
         if augment_discovery or project_scope or arguments.command == "_project-hook":
             with discovery_operation_lock(root) as lock_file:
                 status = dispatch_locked_command(

@@ -2,6 +2,7 @@
 
 import os
 import stat
+from functools import partial
 from pathlib import Path
 
 from .errors import OperationalError
@@ -91,6 +92,28 @@ def canonical_link(root, name, scope="global"):
     return canonical_link_at(root, name, _scope_directory(root, scope))
 
 
+def project_installed_at(root, name, worktree):
+    return canonical_link_at(root, name, worktree, strict=True)
+
+
+def project_errors_at(root, names, worktree):
+    skills = skills_directory_at(worktree, strict=True)
+    errors = []
+    for name in names:
+        link = worktree / ".codex" / "skills" / name
+        try:
+            if project_installed_at(root, name, worktree):
+                continue
+        except OperationalError as error:
+            errors.append(str(error))
+            continue
+        if skills is not None and lexists(link):
+            errors.append(f"Codex skillset entry already exists: {link}")
+        else:
+            errors.append(f"project link is missing: {link}")
+    return errors
+
+
 def preflight_at(root: Path, names: tuple, worktree: Path, *, removing=False):
     """Check destination shapes without validating sources or creating paths."""
     for name in names:
@@ -143,6 +166,36 @@ def reconcile_at(root: Path, names: tuple, worktree: Path, *, removing=False):
                 errors.append(
                     f"could not enable Codex skillset {name!r}: {link}: {error}"
                 )
+    return tuple(errors)
+
+
+def _plan_changes(root, names, worktrees, *, removing=False):
+    plans = []
+    for worktree in worktrees:
+        preflight_at(root, names, worktree, removing=removing)
+        plans.append(partial(reconcile_at, root, names, worktree, removing=removing))
+    return plans
+
+
+def plan_enable(root, _requested, names, worktrees):
+    for name in names:
+        validate_set(root, name)
+    return _plan_changes(root, names, worktrees)
+
+
+def plan_disable(root, name, worktrees):
+    return _plan_changes(root, (name,), worktrees, removing=True)
+
+
+def checkout_at(root, names, worktree):
+    errors = []
+    for name in names:
+        try:
+            validate_set(root, name)
+            preflight_at(root, (name,), worktree)
+            errors.extend(reconcile_at(root, (name,), worktree))
+        except OperationalError as error:
+            errors.append(str(error))
     return tuple(errors)
 
 
