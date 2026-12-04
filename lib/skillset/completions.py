@@ -115,7 +115,7 @@ _skillset_completion() {{
                             candidates='-h --help'
                             if ! _skillset_has_scope; then
                                 candidates+=' -g --global -l --local'
-                                if [[ "$subcommand" == codex ]]; then candidates+=' --project'; fi
+                                if [[ "$subcommand" != augment ]]; then candidates+=' --project'; fi
                             fi
                         fi
                         if (( position == 1 )); then
@@ -127,7 +127,7 @@ _skillset_completion() {{
                             candidates='-h --help -v --verbose'
                             if ! _skillset_has_scope; then
                                 candidates+=' -g --global -l --local'
-                                if [[ "$subcommand" == codex ]]; then candidates+=' --project'; fi
+                                if [[ "$subcommand" != augment ]]; then candidates+=' --project'; fi
                             fi
                         fi
                         ;;
@@ -276,16 +276,22 @@ _skillset() {
                         return
                     fi
                     if [[ "${words[2]}" == enable || "${words[2]}" == disable ]]; then
+                        local -a words=("${words[@]:1}")
+                        local CURRENT=$((CURRENT - 1))
                         _arguments -S \
                             '(-h --help)'{-h,--help}'[show help]' \
-                            '(-g --global -l --local)'{-g,--global}'[manage global Claude Code skills]' \
-                            '(-g --global -l --local)'{-l,--local}'[manage local Claude Code skills]' \
+                            '(-g --global -l --local --project)'{-g,--global}'[manage global Claude Code skills]' \
+                            '(-g --global -l --local --project)'{-l,--local}'[manage local Claude Code skills]' \
+                            '(-g --global -l --local --project)--project[manage Claude Code skills across this clone]' \
                             '1:name:->skillsets' && return 0
                     elif [[ "${words[2]}" == list ]]; then
+                        local -a words=("${words[@]:1}")
+                        local CURRENT=$((CURRENT - 1))
                         _arguments -S \
                             '(-h --help)'{-h,--help}'[show help]' \
-                            '(-g --global -l --local)'{-g,--global}'[list global Claude Code skills]' \
-                            '(-g --global -l --local)'{-l,--local}'[list local Claude Code skills]' \
+                            '(-g --global -l --local --project)'{-g,--global}'[list global Claude Code skills]' \
+                            '(-g --global -l --local --project)'{-l,--local}'[list local Claude Code skills]' \
+                            '(-g --global -l --local --project)--project[inspect Claude Code skills across this clone]' \
                             '(-v --verbose)'{-v,--verbose}'[show skill inventory]' && return 0
                     fi
                     ;;
@@ -443,7 +449,7 @@ function __skillset_using_codex_command
     test (count $tokens) -ge 3; and test $tokens[3] = $argv[1]
 end
 
-function __skillset_codex_scope_available
+function __skillset_scope_available
     set -l tokens (commandline -xpc)
     for token in $tokens[4..-1]
         switch $token
@@ -539,43 +545,49 @@ complete -c skillset -n '__skillset_using_command list; and __skillset_at_empty_
 complete -c skillset -n '__skillset_using_command codex; and __skillset_at_position 0' -a 'enable disable list'
 complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command enable; and __skillset_at_position 1' -a '(__skillset_names)'
 complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command disable; and __skillset_at_position 1' -a '(__skillset_names)'
-complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command enable; and __skillset_codex_scope_available' -s g -l global -d 'Manage global Codex skills'
-complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command enable; and __skillset_codex_scope_available' -s l -l local -d 'Manage local Codex skills'
-complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command enable; and __skillset_at_empty_token; and __skillset_codex_scope_available' -a '-g --global' -d 'Manage global Codex skills'
-complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command enable; and __skillset_at_empty_token; and __skillset_codex_scope_available' -a '-l --local' -d 'Manage local Codex skills'
-complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command disable; and __skillset_codex_scope_available' -s g -l global -d 'Manage global Codex skills'
-complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command disable; and __skillset_codex_scope_available' -s l -l local -d 'Manage local Codex skills'
-complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command disable; and __skillset_at_empty_token; and __skillset_codex_scope_available' -a '-g --global' -d 'Manage global Codex skills'
-complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command disable; and __skillset_at_empty_token; and __skillset_codex_scope_available' -a '-l --local' -d 'Manage local Codex skills'
+complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command enable; and __skillset_scope_available' -s g -l global -d 'Manage global Codex skills'
+complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command enable; and __skillset_scope_available' -s l -l local -d 'Manage local Codex skills'
+complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command enable; and __skillset_at_empty_token; and __skillset_scope_available' -a '-g --global' -d 'Manage global Codex skills'
+complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command enable; and __skillset_at_empty_token; and __skillset_scope_available' -a '-l --local' -d 'Manage local Codex skills'
+complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command disable; and __skillset_scope_available' -s g -l global -d 'Manage global Codex skills'
+complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command disable; and __skillset_scope_available' -s l -l local -d 'Manage local Codex skills'
+complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command disable; and __skillset_at_empty_token; and __skillset_scope_available' -a '-g --global' -d 'Manage global Codex skills'
+complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command disable; and __skillset_at_empty_token; and __skillset_scope_available' -a '-l --local' -d 'Manage local Codex skills'
 complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command list' -s v -l verbose -d 'Show skill inventory'
-complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command list; and __skillset_codex_scope_available' -s g -l global -d 'List global Codex skills'
-complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command list; and __skillset_codex_scope_available' -s l -l local -d 'List local Codex skills'
+complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command list; and __skillset_scope_available' -s g -l global -d 'List global Codex skills'
+complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command list; and __skillset_scope_available' -s l -l local -d 'List local Codex skills'
 complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command list; and __skillset_at_empty_token' -a '-v --verbose' -d 'Show skill inventory'
-complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command list; and __skillset_at_empty_token; and __skillset_codex_scope_available' -a '-g --global' -d 'List global Codex skills'
-complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command list; and __skillset_at_empty_token; and __skillset_codex_scope_available' -a '-l --local' -d 'List local Codex skills'
-complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command enable; and __skillset_codex_scope_available' -l project -d 'Manage Codex skills across this clone'
-complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command enable; and __skillset_codex_scope_available; and __skillset_at_empty_token' -a '--project' -d 'Manage Codex skills across this clone'
-complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command disable; and __skillset_codex_scope_available' -l project -d 'Manage Codex skills across this clone'
-complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command disable; and __skillset_codex_scope_available; and __skillset_at_empty_token' -a '--project' -d 'Manage Codex skills across this clone'
-complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command list; and __skillset_codex_scope_available' -l project -d 'Inspect Codex skills across this clone'
-complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command list; and __skillset_codex_scope_available; and __skillset_at_empty_token' -a '--project' -d 'Inspect Codex skills across this clone'
+complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command list; and __skillset_at_empty_token; and __skillset_scope_available' -a '-g --global' -d 'List global Codex skills'
+complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command list; and __skillset_at_empty_token; and __skillset_scope_available' -a '-l --local' -d 'List local Codex skills'
+complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command enable; and __skillset_scope_available' -l project -d 'Manage Codex skills across this clone'
+complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command enable; and __skillset_scope_available; and __skillset_at_empty_token' -a '--project' -d 'Manage Codex skills across this clone'
+complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command disable; and __skillset_scope_available' -l project -d 'Manage Codex skills across this clone'
+complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command disable; and __skillset_scope_available; and __skillset_at_empty_token' -a '--project' -d 'Manage Codex skills across this clone'
+complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command list; and __skillset_scope_available' -l project -d 'Inspect Codex skills across this clone'
+complete -c skillset -n '__skillset_using_command codex; and __skillset_using_codex_command list; and __skillset_scope_available; and __skillset_at_empty_token' -a '--project' -d 'Inspect Codex skills across this clone'
 complete -c skillset -n '__skillset_using_command claude; and __skillset_at_position 0' -a 'enable disable list'
 complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command enable; and __skillset_at_position 1' -a '(__skillset_names)'
 complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command disable; and __skillset_at_position 1' -a '(__skillset_names)'
-complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command enable' -s g -l global -d 'Manage global Claude Code skills'
-complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command enable' -s l -l local -d 'Manage local Claude Code skills'
-complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command enable; and __skillset_at_empty_token' -a '-g --global' -d 'Manage global Claude Code skills'
-complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command enable; and __skillset_at_empty_token' -a '-l --local' -d 'Manage local Claude Code skills'
-complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command disable' -s g -l global -d 'Manage global Claude Code skills'
-complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command disable' -s l -l local -d 'Manage local Claude Code skills'
-complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command disable; and __skillset_at_empty_token' -a '-g --global' -d 'Manage global Claude Code skills'
-complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command disable; and __skillset_at_empty_token' -a '-l --local' -d 'Manage local Claude Code skills'
+complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command enable; and __skillset_scope_available' -s g -l global -d 'Manage global Claude Code skills'
+complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command enable; and __skillset_scope_available' -s l -l local -d 'Manage local Claude Code skills'
+complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command enable; and __skillset_scope_available' -l project -d 'Manage Claude Code skills across this clone'
+complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command enable; and __skillset_scope_available; and __skillset_at_empty_token' -a '--project' -d 'Manage Claude Code skills across this clone'
+complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command enable; and __skillset_scope_available; and __skillset_at_empty_token' -a '-g --global' -d 'Manage global Claude Code skills'
+complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command enable; and __skillset_scope_available; and __skillset_at_empty_token' -a '-l --local' -d 'Manage local Claude Code skills'
+complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command disable; and __skillset_scope_available' -s g -l global -d 'Manage global Claude Code skills'
+complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command disable; and __skillset_scope_available' -s l -l local -d 'Manage local Claude Code skills'
+complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command disable; and __skillset_scope_available' -l project -d 'Manage Claude Code skills across this clone'
+complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command disable; and __skillset_scope_available; and __skillset_at_empty_token' -a '--project' -d 'Manage Claude Code skills across this clone'
+complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command disable; and __skillset_scope_available; and __skillset_at_empty_token' -a '-g --global' -d 'Manage global Claude Code skills'
+complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command disable; and __skillset_scope_available; and __skillset_at_empty_token' -a '-l --local' -d 'Manage local Claude Code skills'
 complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command list' -s v -l verbose -d 'Show skill inventory'
-complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command list' -s g -l global -d 'List global Claude Code skills'
-complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command list' -s l -l local -d 'List local Claude Code skills'
+complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command list; and __skillset_scope_available' -s g -l global -d 'List global Claude Code skills'
+complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command list; and __skillset_scope_available' -s l -l local -d 'List local Claude Code skills'
+complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command list; and __skillset_scope_available' -l project -d 'Inspect Claude Code skills across this clone'
+complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command list; and __skillset_scope_available; and __skillset_at_empty_token' -a '--project' -d 'Inspect Claude Code skills across this clone'
 complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command list; and __skillset_at_empty_token' -a '-v --verbose' -d 'Show skill inventory'
-complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command list; and __skillset_at_empty_token' -a '-g --global' -d 'List global Claude Code skills'
-complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command list; and __skillset_at_empty_token' -a '-l --local' -d 'List local Claude Code skills'
+complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command list; and __skillset_scope_available; and __skillset_at_empty_token' -a '-g --global' -d 'List global Claude Code skills'
+complete -c skillset -n '__skillset_using_command claude; and __skillset_using_claude_command list; and __skillset_scope_available; and __skillset_at_empty_token' -a '-l --local' -d 'List local Claude Code skills'
 complete -c skillset -n '__skillset_using_command augment; and __skillset_at_position 0' -a 'enable disable list skills'
 complete -c skillset -n '__skillset_using_command augment; and __skillset_using_augment_command enable; and __skillset_at_position 1' -a '(__skillset_names)'
 complete -c skillset -n '__skillset_using_command augment; and __skillset_using_augment_command disable; and __skillset_at_position 1' -a '(__skillset_names)'

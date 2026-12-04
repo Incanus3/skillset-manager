@@ -20,11 +20,48 @@ HOOK_COMMAND = (
     "printf '%s\\n' 'skillset: project hook failed; rerun project enable or inspect project list' >&2; "
     'fi; return 0; }; skillset_project_hook'
 )
-_HOOK_PREFIX = "hook.skillset-project."
-_OWNED_CONFIG = {
-    _HOOK_PREFIX + "command": HOOK_COMMAND,
-    _HOOK_PREFIX + "event": "post-checkout",
-}
+CLAUDE_HOOK_COMMAND = (
+    'skillset_claude_project_hook() { '
+    'if skillset _project-hook --harness claude "$@"; then :; else '
+    "printf '%s\\n' 'skillset: Claude project hook failed; inspect with skillset claude list --project' >&2; "
+    'fi; return 0; }; skillset_claude_project_hook'
+)
+
+
+@dataclass(frozen=True)
+class ProjectHarness:
+    """Clone metadata for a projection whose planners return deferred worktree operations."""
+
+    registration_name: str
+    hook_name: str
+    hook_command: str
+
+    @property
+    def hook_prefix(self):
+        return f"hook.{self.hook_name}."
+
+    @property
+    def owned_config(self):
+        return {
+            self.hook_prefix + "command": self.hook_command,
+            self.hook_prefix + "event": "post-checkout",
+        }
+
+    @property
+    def projection(self):
+        if self is CLAUDE:
+            from . import claude
+
+            return claude
+        from . import codex
+
+        return codex
+
+
+CODEX = ProjectHarness(REGISTRATION_NAME, "skillset-project", HOOK_COMMAND)
+CLAUDE = ProjectHarness(
+    "claude-project-skillsets.json", "skillset-claude-project", CLAUDE_HOOK_COMMAND
+)
 
 
 @dataclass(frozen=True)
@@ -158,9 +195,9 @@ def _validated_names(value, path):
     return tuple(names)
 
 
-def read_names(common_dir: Path):
+def read_names(common_dir: Path, *, harness=CODEX):
     """Read valid clone registration without changing malformed state."""
-    path = common_dir / REGISTRATION_NAME
+    path = common_dir / harness.registration_name
     try:
         mode = path.lstat().st_mode
     except FileNotFoundError:
@@ -176,10 +213,10 @@ def read_names(common_dir: Path):
     return _validated_names(value, path)
 
 
-def write_names(common_dir: Path, names: tuple):
+def write_names(common_dir: Path, names: tuple, *, harness=CODEX):
     """Atomically replace registration, or remove it for an empty selection."""
-    path = common_dir / REGISTRATION_NAME
-    read_names(common_dir)
+    path = common_dir / harness.registration_name
+    read_names(common_dir, harness=harness)
     staging = None
     try:
         if not names:
@@ -189,7 +226,7 @@ def write_names(common_dir: Path, names: tuple):
         _validated_names(value, path)
         with tempfile.NamedTemporaryFile(
             mode="w", encoding="utf-8", dir=common_dir,
-            prefix=f".{REGISTRATION_NAME}.", delete=False,
+            prefix=f".{path.name}.", delete=False,
         ) as output:
             staging = Path(output.name)
             json.dump(value, output, indent=2)
@@ -226,10 +263,10 @@ def _common_config_entry(context, worktree, scope, origin):
     return path.resolve() == context.common_dir / "config"
 
 
-def _hook_listed(worktree, *, env=None):
+def _hook_listed(worktree, *, env=None, harness=CODEX):
     listing = _git(worktree, "hook", "list", "-z", "--show-scope",
                    "post-checkout", env=env, allowed=(0, 1))
-    return b"local\tskillset-project" in listing.split(b"\0")
+    return os.fsencode(f"local\t{harness.hook_name}") in listing.split(b"\0")
 
 
 def _config_disabled(worktree, key, *, env=None):
@@ -237,7 +274,9 @@ def _config_disabled(worktree, key, *, env=None):
                 env=env, allowed=(0, 1)) == b"false\n"
 
 
-def hook_config_errors(context: GitProject, *, registered: bool, enabling: bool, cwd=None):
+def hook_config_errors(
+    context: GitProject, *, registered: bool, enabling: bool, cwd=None, harness=CODEX
+):
     """Validate owned keys everywhere; disabling controls remain operator-owned.
 
     Enable accepts missing owned keys so it can repair an interrupted install.
@@ -250,6 +289,8 @@ def hook_config_errors(context: GitProject, *, registered: bool, enabling: bool,
     for name in _git(cwd, "rev-parse", "--local-env-vars").splitlines():
         child_env.pop(os.fsdecode(name), None)
     errors = []
+    prefix = harness.hook_prefix
+    owned_config = harness.owned_config
     for worktree in context.worktrees or (context.current_root,):
         # Keep the invoking worktree's command-scope configuration. Git's
         # local-env-vars includes GIT_CONFIG_COUNT as well as location vars.
@@ -258,23 +299,23 @@ def hook_config_errors(context: GitProject, *, registered: bool, enabling: bool,
         inspection_env = None if invoking else child_env
         try:
             entries = _config_entries(inspection_cwd, env=inspection_env)
-            owned = {key: [] for key in _OWNED_CONFIG}
+            owned = {key: [] for key in owned_config}
             for scope, origin, key, value in entries:
-                if not key.startswith(_HOOK_PREFIX):
+                if not key.startswith(prefix):
                     continue
-                if registered and key == _HOOK_PREFIX + "enabled":
+                if registered and key == prefix + "enabled":
                     continue
                 if key in owned:
                     owned[key].append(value)
-                if (not registered or key not in _OWNED_CONFIG
+                if (not registered or key not in owned_config
                     or not _common_config_entry(context, worktree, scope, origin)
-                    or value != _OWNED_CONFIG[key]):
+                    or value != owned_config[key]):
                     errors.append(f"project hook configuration conflicts: {key}: {worktree}: {origin}")
             for key, values in owned.items():
                 if len(values) > 1:
                     errors.append(f"project hook configuration conflicts: {key}: duplicate values in {worktree}")
             if enabling:
-                controls = [_HOOK_PREFIX + "enabled"] if registered else []
+                controls = [prefix + "enabled"] if registered else []
                 # Event-wide controls arrived after the minimum native-hook version.
                 if any(key == "hook.post-checkout.enabled" for _, _, key, _ in entries):
                     if _require_git_version() >= (2, 55):
@@ -282,15 +323,15 @@ def hook_config_errors(context: GitProject, *, registered: bool, enabling: bool,
                 for key in controls:
                     if _config_disabled(inspection_cwd, key, env=inspection_env):
                         errors.append(f"project hook is disabled: {key}: {worktree}")
-                if all(owned[key] == [value] for key, value in _OWNED_CONFIG.items()):
-                    if not _hook_listed(inspection_cwd, env=inspection_env):
+                if all(owned[key] == [value] for key, value in owned_config.items()):
+                    if not _hook_listed(inspection_cwd, env=inspection_env, harness=harness):
                         errors.append(f"project hook is not enabled in effective hook listing: {worktree}")
         except OperationalError as error:
             errors.append(f"cannot inspect project hook in {worktree}: {error}")
     return tuple(dict.fromkeys(errors))
 
 
-def hook_is_complete(context: GitProject, *, cwd=None):
+def hook_is_complete(context: GitProject, *, cwd=None, harness=CODEX):
     """Read whether the invoking worktree has both owned keys and an active hook.
 
     Call after hook_config_errors to distinguish allowed installation recovery
@@ -298,102 +339,82 @@ def hook_is_complete(context: GitProject, *, cwd=None):
     """
     cwd = context.current_root if cwd is None else Path(cwd)
     entries = _config_entries(cwd)
-    for key, value in _OWNED_CONFIG.items():
+    for key, value in harness.owned_config.items():
         values = [setting for scope, origin, candidate, setting in entries
                   if candidate == key and _common_config_entry(
                       context, context.current_root, scope, origin)]
         if values != [value]:
             return False
-    return _hook_listed(cwd)
+    return _hook_listed(cwd, harness=harness)
 
 
-def install_hook(context: GitProject, *, cwd=None):
+def install_hook(context: GitProject, *, cwd=None, harness=CODEX):
     """Install command before event in repository-local common config."""
     cwd = context.current_root if cwd is None else Path(cwd)
-    for key, value in _OWNED_CONFIG.items():
+    for key, value in harness.owned_config.items():
         _git(cwd, "config", "--local", key, value)
 
 
-def remove_hook(context: GitProject, *, cwd=None):
+def remove_hook(context: GitProject, *, cwd=None, harness=CODEX):
     """Stop invocation before removing command; absent owned keys are accepted."""
     cwd = context.current_root if cwd is None else Path(cwd)
-    for key in reversed(_OWNED_CONFIG):
+    for key in reversed(harness.owned_config):
         _git(cwd, "config", "--local", "--unset-all", key,
              allowed=(0, 5))
 
 
-def enable(root: Path, name: str, cwd: Path):
+def enable(root: Path, name: str, cwd: Path, *, harness=CODEX):
     """Record desired clone-wide enablement after all known checks pass."""
     validate_name(name)
     context = discover(cwd)
     validate_layout(root)
     validate_set(root, name)
-    names = read_names(context.common_dir)
-    errors = hook_config_errors(context, registered=names is not None, enabling=True, cwd=cwd)
+    names = read_names(context.common_dir, harness=harness)
+    errors = hook_config_errors(
+        context, registered=names is not None, enabling=True, cwd=cwd, harness=harness
+    )
     if errors:
         raise OperationalError("\n".join(errors))
     desired = tuple(sorted(set(names or ()) | {name}))
-    from . import codex
-
-    for desired_name in desired:
-        validate_set(root, desired_name)
-    for worktree in context.worktrees:
-        codex.preflight_at(root, desired, worktree)
-    write_names(context.common_dir, desired)
-    install_hook(context, cwd=cwd)
-    errors = []
-    for worktree in context.worktrees:
-        errors.extend(codex.reconcile_at(root, desired, worktree))
-    return tuple(errors)
+    plans = harness.projection.plan_enable(root, name, desired, context.worktrees)
+    write_names(context.common_dir, desired, harness=harness)
+    install_hook(context, cwd=cwd, harness=harness)
+    return tuple(error for apply in plans for error in apply())
 
 
-def disable(root: Path, name: str, cwd: Path):
+def disable(root: Path, name: str, cwd: Path, *, harness=CODEX):
     """Clear canonical links before removing the registered name."""
     validate_name(name)
     context = discover(cwd)
-    names = read_names(context.common_dir)
+    names = read_names(context.common_dir, harness=harness)
     if names is None or name not in names:
         raise OperationalError(f"skillset is not project-enabled: {name!r}")
-    errors = hook_config_errors(context, registered=True, enabling=False, cwd=cwd)
+    errors = hook_config_errors(
+        context, registered=True, enabling=False, cwd=cwd, harness=harness
+    )
     if errors:
         raise OperationalError("\n".join(errors))
-    from . import codex
-
-    for worktree in context.worktrees:
-        codex.preflight_at(root, (name,), worktree, removing=True)
+    plans = harness.projection.plan_disable(root, name, context.worktrees)
     remaining = tuple(candidate for candidate in names if candidate != name)
     if not remaining:
-        remove_hook(context, cwd=cwd)
-    errors = []
-    for worktree in context.worktrees:
-        errors.extend(codex.reconcile_at(root, (name,), worktree, removing=True))
+        remove_hook(context, cwd=cwd, harness=harness)
+    errors = tuple(error for apply in plans for error in apply())
     if not errors:
-        write_names(context.common_dir, remaining)
-    return tuple(errors)
+        write_names(context.common_dir, remaining, harness=harness)
+    return errors
 
 
-def run_hook(root: Path, old: str, new: str, flag: str):
+def run_hook(root: Path, old: str, new: str, flag: str, *, harness=CODEX):
     """Reconcile current desired sources only in the invoking worktree."""
     if flag not in {"0", "1"}:
         raise OperationalError(f"invalid project checkout flag: {flag!r}; expected 0 or 1")
     if flag == "0":
         return ()
     context = discover(Path.cwd(), inventory=False)
-    names = read_names(context.common_dir)
+    names = read_names(context.common_dir, harness=harness)
     if names is None:
         return ()
-    from .codex import preflight_at, reconcile_at
-    from .layout import validate_set
-
-    errors = []
-    for name in names:
-        try:
-            validate_set(root, name)
-            preflight_at(root, (name,), context.current_root)
-            errors.extend(reconcile_at(root, (name,), context.current_root))
-        except OperationalError as error:
-            errors.append(str(error))
-    return tuple(errors)
+    return harness.projection.checkout_at(root, names, context.current_root)
 
 
 @dataclass(frozen=True)
@@ -409,12 +430,12 @@ class SourceView:
 class ProjectInspection:
     sources: tuple
     errors: tuple
+    current_root: Path | None = None
 
 
-def inspect(root: Path, cwd: Path, *, full=False) -> ProjectInspection:
+def inspect(root: Path, cwd: Path, *, full=False, harness=CODEX) -> ProjectInspection:
     """Inspect desired names and optionally every projection, without repair."""
-    from . import codex
-    from .layout import lexists, set_mode, validate_skillsets_directory
+    from .layout import set_mode, validate_skillsets_directory
     from .metadata import printable_text, verbose_skill_entries
 
     context = discover(cwd, required=full, inventory=False)
@@ -422,13 +443,14 @@ def inspect(root: Path, cwd: Path, *, full=False) -> ProjectInspection:
         return ProjectInspection((), ())
     errors = []
     try:
-        names = read_names(context.common_dir)
+        names = read_names(context.common_dir, harness=harness)
     except OperationalError as error:
         return ProjectInspection((), (printable_text(error),))
     sources = []
+    projection = harness.projection
     for name in names or ():
         try:
-            installed = codex.canonical_link_at(root, name, context.current_root, strict=True)
+            installed = projection.project_installed_at(root, name, context.current_root)
         except OperationalError as error:
             installed = False
             errors.append(str(error))
@@ -455,32 +477,24 @@ def inspect(root: Path, cwd: Path, *, full=False) -> ProjectInspection:
             errors.append(str(error))
         try:
             errors.extend(hook_config_errors(
-                context, registered=names is not None, enabling=True, cwd=cwd
+                context, registered=names is not None, enabling=True, cwd=cwd,
+                harness=harness,
             ))
         except OperationalError as error:
             errors.append(f"cannot inspect project hook: {error}")
         if names is not None:
             try:
-                if not hook_is_complete(context, cwd=cwd):
-                    errors.append("project hook is incomplete; rerun project enable")
+                if not hook_is_complete(context, cwd=cwd, harness=harness):
+                    recovery = ("skillset claude enable NAME --project" if harness is CLAUDE
+                                else "project enable")
+                    errors.append(f"project hook is incomplete; rerun {recovery}")
             except OperationalError as error:
                 errors.append(f"cannot inspect project hook: {error}")
             for worktree in context.worktrees or (context.current_root,):
                 try:
-                    skills = codex.skills_directory_at(worktree, strict=True)
+                    errors.extend(projection.project_errors_at(root, names, worktree))
                 except OperationalError as error:
                     errors.append(str(error))
-                    continue
-                for name in names:
-                    link = worktree / ".codex" / "skills" / name
-                    try:
-                        if codex.canonical_link_at(root, name, worktree, strict=True):
-                            continue
-                    except OperationalError as error:
-                        errors.append(str(error))
-                        continue
-                    if skills is not None and lexists(link):
-                        errors.append(f"Codex skillset entry already exists: {link}")
-                    else:
-                        errors.append(f"project link is missing: {link}")
-    return ProjectInspection(tuple(sources), tuple(printable_text(error) for error in errors))
+    return ProjectInspection(
+        tuple(sources), tuple(printable_text(error) for error in errors), context.current_root
+    )

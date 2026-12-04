@@ -410,7 +410,7 @@ PATH precedence selects the installation. The invoking environment's `HOME`
 determines collection targets. Registration binds neither an executable nor a
 home directory; changing homes or sharing one clone between users is outside
 the intended workflow. Explicit global/local scope retains its existing
-dependencies. This project scope is currently available only for Codex.
+dependencies. Claude Code has its own project scope described below.
 
 The clone's shared Git directory contains `project-skillsets.json` (version 1
 and a sorted names list) and local config keys `hook.skillset-project.command`
@@ -558,24 +558,29 @@ skill and records the owning collection separately:
     └── handoff -> ~/.agents/skillsets/personal/skills/handoff
 ```
 
-The actual targets are absolute paths. Existing unrelated entries beneath
-`.claude` are preserved.
+The targets are absolute paths through `~/.agents/skillsets` in every scope,
+including when it points to configured external storage. Existing links with
+exact targets under the configured directory remain recognized. Existing
+unrelated entries beneath `.claude` are preserved. Enable refuses to place
+projection entries inside skillset storage.
 
-Enable a collection globally, or beneath the exact current working directory:
+Enable a collection globally, beneath the exact current working directory, or
+across a Git clone's worktrees.
 
 ```sh
 skillset claude enable personal
 skillset claude enable personal --local
+skillset claude enable personal --project
 ```
 
 Global scope is the default for `enable` and `disable`; an unscoped `list`
-combines global and exact-current-directory registrations. `-g`/`--global` and
-`-l`/`--local` are mutually exclusive and work with all three commands. More
-than one collection can be enabled when their direct skill-directory names do
-not overlap. Enable also checks the effective global and
-exact-current-directory scopes against each other. A different-target name
-collision is refused before registration or projected links are changed; an
-identical canonical target in both scopes is allowed.
+combines global, project, and exact-current-directory registrations.
+`-g`/`--global`, `-l`/`--local`, and `--project` are mutually exclusive and work
+with all three commands. Multiple collections can share a scope when their
+direct skill-directory names are distinct. Global and local enable also
+check each other's effective scope in the current directory. Enable refuses
+a basename collision before changing registrations or links. Both scopes can
+link to the same canonical target.
 
 Rerun `enable` after adding or removing direct source skills. It adds missing
 links, removes only stale links owned by that registration, and leaves
@@ -583,38 +588,40 @@ unrelated files, directories, and links intact. A partial operation retains
 its registration as recovery intent: rerun the same `enable` to complete the
 current projection, or run `disable` to remove its owned links.
 
-Disable a global or exact-current-directory registration:
+Disable a registration at the scope where it was enabled.
 
 ```sh
 skillset claude disable personal
 skillset claude disable personal --local
+skillset claude disable personal --project
 ```
 
 The registration is removed last. The `.claude`, `.claude/skills`, and
 `.claude/.skillsets` containers remain even when empty.
 
-List global and exact-current-directory registrations:
+Use `list` to see enabled skillsets by scope.
 
 ```text
 $ skillset claude list
 [g] always-on
 [g] personal [m]
+[p] engineering
 [l] obra
 ```
 
-Use `--global` or `--local` to omit the redundant scope label, and
-`--verbose` to include the normal skill inventory. This reports synchronized
-registrations, not every skill Claude Code can discover from ancestor,
-descendant, plugin, bundled, or enterprise locations. Claude Code gives a
-personal skill precedence over a project skill with the same name, so listing
-refuses different-target collisions across the effective global and local
-scopes instead of presenting the masked local registration as available.
+Use `--global`, `--local`, or `--project` to omit the scope label, and
+`--verbose` to include the normal skill inventory. The listing covers
+registrations managed by `skillset`. Claude Code gives a personal skill
+precedence over a project skill with the same name. The global and local
+filters report different-target collisions across their effective scopes. The
+combined list checks global skills against the current worktree's project
+projection, including when run from a subdirectory.
 
-Global enable can preflight only the exact current project; local
-registrations in other projects are not globally indexed. If a global skill
-is later enabled from elsewhere, running `claude list` or `claude enable`
-inside an affected project reports the collision. Disable one of the
-conflicting registrations before using that local projection.
+Global enable checks the exact current directory for scope collisions. If a
+global skill is later enabled from elsewhere, use `claude list --local` in
+the affected directory or `claude list --project` inside the affected clone
+to find the collision. Disable one of the conflicting registrations to resolve
+it.
 
 Local registrations and links contain machine-specific home paths. Keep this
 generated state out of version control without ignoring any hand-authored
@@ -625,11 +632,71 @@ Claude Code may need a session restart when a top-level skills directory is
 created after the session starts. Changes inside an already watched skill
 directory are normally visible through the live link.
 
+### Enable Claude Code skills across a Git clone
+
+Project scope requires Git 2.54 or newer. Run the commands from any directory
+inside a checkout.
+
+```sh
+skillset claude enable engineering --project
+skillset claude list --project --verbose
+skillset claude disable engineering --project
+```
+
+The clone records its selection in `claude-project-skillsets.json` in the
+shared Git directory and installs the repository-local `skillset-claude-project`
+named post-checkout hook. Enable reconciles flat `.claude/skills` links and
+their `.claude/.skillsets` registrations at every existing worktree root. Git
+runs the hook on branch checkouts and when adding a worktree with checkout.
+The hook uses the `skillset` executable on `PATH` and reports projection
+failures without failing the checkout. It skips unavailable or malformed
+collections and checks the remaining collections together for collisions
+before projecting them. Claude and Codex project selections are independent
+of each other and of the active skillset.
+
+Enable checks for conflicting skill basenames among the clone's selected
+collections, in every worktree's existing projection, and in the global
+Claude skills directory before it records the selection or changes any links.
+Project enable can adopt a canonical local registration for the collection
+named in the command. Other independently enabled collections keep their installed
+links. Changes to their sources take effect when you enable them locally again.
+When a skill moves between enabled collections, project reconciliation
+retargets its owned link to the new collection.
+Project enable records ownership when it creates or adopts a worktree
+registration. Project disable removes those registrations and their links.
+It preserves independently enabled local registrations and skips worktrees
+where project enable could not create a projection. Checkout also leaves
+independently enabled local registrations and their links intact. Use
+`--project` to change the clone's selection. Disabling locally in a worktree
+clears its projection until the next checkout or project enable.
+
+A clone with `$HOME` as a worktree root shares `$HOME/.claude` with global
+scope. Project enable refuses this overlap. If the clone was already
+registered, project disable preserves the entries in `$HOME/.claude` and
+cleans up the other worktrees.
+
+`skillset claude list --project` is read-only. It shows registered collections
+and reports problems with the sources, hook, or any worktree projection. The
+combined list uses `[p]` for a project-owned canonical registration in the
+current worktree and `[p-]` when that registration is missing, unowned,
+noncanonical, or overlaps global scope. The collision check also covers
+existing links from canonical registrations without an ownership marker.
+Rerun project enable for that collection to adopt a registration created by
+an earlier version without project ownership records.
+After a partial operation, repeat the same project enable or disable to finish
+reconciling the recorded selection. If project disable reports malformed
+worktree ownership metadata or a missing registration with remaining links, repair
+the metadata or remove the remaining links, then retry. Project disable can clean up
+dangling managed links while skillset storage is unavailable. If the storage
+config is missing, malformed, or disagrees with the managed storage symlink,
+disable can still remove stable targets. Repair the config if disable reports
+that it cannot identify a possible legacy target. Project metadata and
+generated links are machine-local.
+
 Rename and removal operations refuse globally registered Claude Code
 skillsets, including malformed registration state that cannot safely be
-classified. Local
-registrations are not indexed globally, so disable every known local
-registration before renaming or removing its source set.
+classified. Disable every known local or project registration before renaming
+or removing its source set.
 
 ## Use skillsets in Auggie
 

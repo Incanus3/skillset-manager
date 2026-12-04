@@ -41,8 +41,8 @@ def validate_name(name):
         )
 
 
-def configured_skillsets_directory(root):
-    """Return the configured external skillsets directory, or None."""
+def configured_skillsets_path(root):
+    """Read the configured storage path without opening the storage directory."""
     config = root / CONFIG_NAME
     if not lexists(config):
         return None
@@ -78,13 +78,21 @@ def configured_skillsets_directory(root):
         raise OperationalError(
             f"configured skillsets directory must be outside the managed root: {source}"
         )
+    return source
+
+
+def configured_skillsets_directory(root):
+    """Return the validated external skillsets directory, or None."""
+    source = configured_skillsets_path(root)
+    if source is None:
+        return None
     if not real_kind(source, stat.S_ISDIR):
         raise OperationalError(
             f"configured skillsets directory must be an existing real directory: {source}"
         )
     try:
         resolved_source = source.resolve(strict=True)
-        resolved_root = managed_root.resolve(strict=True)
+        resolved_root = Path(os.path.normpath(os.fspath(root))).resolve(strict=True)
     except (OSError, RuntimeError) as error:
         raise OperationalError(
             f"could not resolve configured skillsets directory {source}: {error}"
