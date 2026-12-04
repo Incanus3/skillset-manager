@@ -8,7 +8,6 @@ from pathlib import Path
 
 from .errors import OperationalError
 
-
 EMPTY_LOCK = {"version": 3, "skills": {}, "dismissed": {}}
 NAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9_-]*\Z")
 CONFIG_NAME = "config.json"
@@ -55,8 +54,7 @@ def configured_skillsets_path(root):
         raise OperationalError(f"invalid config {config}: {error}") from error
     if not isinstance(value, dict) or set(value) != CONFIG_KEYS:
         raise OperationalError(
-            f"config must contain exactly 'version' and "
-            f"'skillsets_directory': {config}"
+            f"config must contain exactly 'version' and 'skillsets_directory': {config}"
         )
     if type(value["version"]) is not int or value["version"] != CONFIG_VERSION:
         raise OperationalError(
@@ -108,36 +106,30 @@ def validate_skillsets_directory(root):
     """Validate the managed container and return its real storage directory."""
     skillsets = root / "skillsets"
     configured = configured_skillsets_directory(root)
-    if configured is None:
-        try:
-            mode = skillsets.lstat().st_mode
-        except FileNotFoundError as error:
-            raise OperationalError(
-                f"skillsets directory is missing: {skillsets}"
-            ) from error
-        except OSError as error:
-            raise OperationalError(
-                f"could not inspect skillsets directory {skillsets}: {error}"
-            ) from error
-        if stat.S_ISLNK(mode):
-            raise OperationalError(
-                f"skillsets directory symlink is not allowed: {skillsets}"
-            )
-        if not stat.S_ISDIR(mode):
-            raise OperationalError(
-                f"skillsets must be a real directory: {skillsets}"
-            )
-        return skillsets
     try:
         mode = skillsets.lstat().st_mode
     except FileNotFoundError as error:
         raise OperationalError(
-            f"configured skillsets link is missing: {skillsets} -> {configured}"
+            f"skillsets directory is missing: {skillsets}"
+            if configured is None
+            else f"configured skillsets link is missing: {skillsets} -> {configured}"
         ) from error
     except OSError as error:
         raise OperationalError(
             f"could not inspect skillsets directory {skillsets}: {error}"
         ) from error
+    if configured is None:
+        if stat.S_ISLNK(mode):
+            raise OperationalError(
+                f"skillsets directory symlink is not allowed: {skillsets}"
+            )
+        if not stat.S_ISDIR(mode):
+            raise OperationalError(f"skillsets must be a real directory: {skillsets}")
+        return skillsets
+    return _validate_configured_skillsets_link(skillsets, configured, mode)
+
+
+def _validate_configured_skillsets_link(skillsets, configured, mode):
     if not stat.S_ISLNK(mode):
         raise OperationalError(
             f"configured skillsets link must be a symlink: {skillsets} -> {configured}"
@@ -191,12 +183,16 @@ def validate_lockfile(path):
 
 def validate_manual_marker(path):
     if not real_kind(path, stat.S_ISREG):
-        raise OperationalError(f"manual marker must be a real empty regular file: {path}")
+        raise OperationalError(
+            f"manual marker must be a real empty regular file: {path}"
+        )
     try:
         if path.stat().st_size != 0:
             raise OperationalError(f"manual marker must be empty: {path}")
     except OSError as error:
-        raise OperationalError(f"could not inspect manual marker {path}: {error}") from error
+        raise OperationalError(
+            f"could not inspect manual marker {path}: {error}"
+        ) from error
 
 
 def skillset_mode(path):
@@ -250,11 +246,15 @@ def manual_sentinel_path(root):
 def validate_manual_sentinel(root):
     path = manual_sentinel_path(root)
     if not real_kind(path, stat.S_ISREG):
-        raise OperationalError(f"manual empty-lock sentinel must be a real regular file: {path}")
+        raise OperationalError(
+            f"manual empty-lock sentinel must be a real regular file: {path}"
+        )
     try:
         mode = stat.S_IMODE(path.stat().st_mode)
     except OSError as error:
-        raise OperationalError(f"could not inspect manual empty-lock sentinel {path}: {error}") from error
+        raise OperationalError(
+            f"could not inspect manual empty-lock sentinel {path}: {error}"
+        ) from error
     if mode & 0o222:
         raise OperationalError(f"manual empty-lock sentinel must be read-only: {path}")
     value = read_lockfile(path)
@@ -274,7 +274,9 @@ def ensure_manual_sentinel(root):
             handle.write("\n")
         path.chmod(0o444)
     except OSError as error:
-        raise OperationalError(f"could not create manual empty-lock sentinel {path}: {error}") from error
+        raise OperationalError(
+            f"could not create manual empty-lock sentinel {path}: {error}"
+        ) from error
     validate_manual_sentinel(root)
     return path
 
@@ -367,29 +369,32 @@ def discovery_operation_lock(root):
             yield None
             return
         try:
-            try:
-                if not stat.S_ISREG(os.fstat(lock_descriptor).st_mode):
-                    yield None
-                    return
-            except OSError:
-                yield None
-                return
-            locked = False
-            try:
-                fcntl.flock(lock_descriptor, fcntl.LOCK_EX)
-            except OSError:
-                yield None
-                return
-            locked = True
-            try:
-                yield lock_descriptor
-            finally:
-                if locked:
-                    fcntl.flock(lock_descriptor, fcntl.LOCK_UN)
+            with _try_discovery_lock(lock_descriptor) as locked_descriptor:
+                yield locked_descriptor
         finally:
             os.close(lock_descriptor)
     finally:
         os.close(root_descriptor)
+
+
+@contextmanager
+def _try_discovery_lock(descriptor):
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            yield None
+            return
+    except OSError:
+        yield None
+        return
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+    except OSError:
+        yield None
+        return
+    try:
+        yield descriptor
+    finally:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
 
 
 @contextmanager

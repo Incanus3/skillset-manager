@@ -1,0 +1,5 @@
+[flake8]
+require-plugins = flake8-file-length
+select = FLN001
+max-file-length = 650
+file-length-ignore-shebang = false

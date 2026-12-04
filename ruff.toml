@@ -1,0 +1,15 @@
+target-version = "py311"
+extend-include = ["bin/skillset"]
+
+[lint]
+extend-select = ["ARG", "B007", "B904", "B905", "C901", "PGH004", "PLR0915", "RUF102"]
+
+[lint.isort]
+# Test fixtures add lib/ to sys.path before importing skillset.
+forced-separate = ["skillset"]
+
+[lint.mccabe]
+max-complexity = 10
+
+[lint.pylint]
+max-statements = 30

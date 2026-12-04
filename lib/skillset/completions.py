@@ -2,7 +2,6 @@
 
 import sys
 
-
 COMMANDS = "init create use rename remove list codex claude augment current show doctor skills completions"
 
 BASH = rf"""_skillset_names() {{

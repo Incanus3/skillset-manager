@@ -13,7 +13,6 @@ from .layout import (
     validate_skillsets_directory,
 )
 
-
 TARGET_FIELD_PATTERN = re.compile(r"(name|description):[ \t]*(.*)\Z")
 BLOCK_SCALAR_MARKERS = {"|", ">", "|-", "|+", ">-", ">+"}
 
@@ -182,23 +181,27 @@ def read_skill_text(directory):
             file_fd = os.open("SKILL.md", file_flags, dir_fd=directory_fd)
         except OSError:
             return None, "unsupported SKILL.md"
-        try:
-            chunks = []
-            while True:
-                chunk = os.read(file_fd, 65536)
-                if not chunk:
-                    break
-                chunks.append(chunk)
-        except OSError:
-            return None, "unsupported SKILL.md read"
-        finally:
-            os.close(file_fd)
-        try:
-            return b"".join(chunks).decode("utf-8"), None
-        except UnicodeDecodeError:
-            return None, "invalid UTF-8 in SKILL.md"
+        return _read_skill_file(file_fd)
     finally:
         os.close(directory_fd)
+
+
+def _read_skill_file(file_fd):
+    try:
+        chunks = []
+        while True:
+            chunk = os.read(file_fd, 65536)
+            if not chunk:
+                break
+            chunks.append(chunk)
+    except OSError:
+        return None, "unsupported SKILL.md read"
+    finally:
+        os.close(file_fd)
+    try:
+        return b"".join(chunks).decode("utf-8"), None
+    except UnicodeDecodeError:
+        return None, "invalid UTF-8 in SKILL.md"
 
 
 def inspect_skill_entry(candidate):
@@ -290,11 +293,13 @@ def verbose_list_column_widths(rows):
     left_width = max(
         [
             display_width("SKILLSET"),
-            *(display_width(
-                (f"[{scope_label}] {name}" if scope_label is not None else name)
-                + (" [m]" if manual else "")
-            )
-              for _active, name, manual, _entries, scope_label in rows),
+            *(
+                display_width(
+                    (f"[{scope_label}] {name}" if scope_label is not None else name)
+                    + (" [m]" if manual else "")
+                )
+                for _active, name, manual, _entries, scope_label in rows
+            ),
         ]
     )
     right_width = max(
@@ -325,7 +330,9 @@ def render_verbose_list(rows, output):
             if scope_label is None:
                 left_cell = name
             else:
-                scope_color = {"g": CYAN, "p": ORANGE, "p-": ORANGE, "l": GREEN}.get(scope_label, "")
+                scope_color = {"g": CYAN, "p": ORANGE, "p-": ORANGE, "l": GREEN}.get(
+                    scope_label, ""
+                )
                 left_cell = (
                     styled(f"[{scope_label}]", scope_color, colored) + " " + name
                 )
@@ -360,9 +367,7 @@ def list_named_sets(
                 suffix = " " + styled("[m]", YELLOW, True)
             print(f"{marker}{displayed_name}{suffix}", file=output)
         return
-    render_verbose_list(
-        verbose_list_rows(root, names, active_name), output
-    )
+    render_verbose_list(verbose_list_rows(root, names, active_name), output)
 
 
 def list_project_sources(sources, verbose, output=None, *, scoped=False):
@@ -370,7 +375,9 @@ def list_project_sources(sources, verbose, output=None, *, scoped=False):
     output = sys.stdout if output is None else output
     scope_label = "p" if scoped else None
     if verbose:
-        render_verbose_list([_source_row(source, scope_label) for source in sources], output)
+        render_verbose_list(
+            [_source_row(source, scope_label) for source in sources], output
+        )
     else:
         _render_source_names(sources, output, scope_label=scope_label)
 
@@ -399,13 +406,17 @@ def list_scoped_sets(root, scoped_names, verbose, output=None, *, sources=()):
         return
     colored = color_enabled(output)
     for _active, name, manual, _entries, scope_label in rows:
-        scope_color = {"g": CYAN, "p": ORANGE, "p-": ORANGE, "l": GREEN}.get(scope_label, "")
+        scope_color = {"g": CYAN, "p": ORANGE, "p-": ORANGE, "l": GREEN}.get(
+            scope_label, ""
+        )
         scope = styled(f"[{scope_label}]", scope_color, colored)
         suffix = " [m]" if manual else ""
         if suffix and colored:
             suffix = " " + styled("[m]", YELLOW, True)
         if scope_label in {"p", "p-"} and source_views[name].error is not None:
-            suffix += " " + styled(f"[invalid: {source_views[name].error}]", RED, colored)
+            suffix += " " + styled(
+                f"[invalid: {source_views[name].error}]", RED, colored
+            )
         print(f"{scope} {name}{suffix}", file=output)
 
 
@@ -427,7 +438,8 @@ def _render_source_names(sources, output, *, scope_label=None):
         label = "p-" if scope_label == "p" and not source.installed else scope_label
         prefix = (
             styled(f"[{label}]", ORANGE, colored) + " "
-            if scope_label is not None else ""
+            if scope_label is not None
+            else ""
         )
         print(f"{prefix}{printable_text(source.name)}{suffix}", file=output)
 
@@ -493,7 +505,9 @@ def show_skill_rows(skills):
     rows = []
     for directory, declared, description, reason in inspect_skills(skills):
         left = printable_text(declared if reason is None else directory)
-        right = printable_text(description) if reason is None else f"[invalid: {reason}]"
+        right = (
+            printable_text(description) if reason is None else f"[invalid: {reason}]"
+        )
         rows.append((left, right, reason))
     return sorted(rows, key=lambda row: (row[0], row[1]))
 
@@ -558,6 +572,4 @@ def printable_text(value):
                 displayed.append(f"\\U{codepoint:08x}")
         else:
             displayed.append(character)
-    return "".join(displayed).encode(
-        "utf-8", "backslashreplace"
-    ).decode("utf-8")
+    return "".join(displayed).encode("utf-8", "backslashreplace").decode("utf-8")

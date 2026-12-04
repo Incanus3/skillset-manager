@@ -10,17 +10,17 @@ from .layout import (
     NAME_PATTERN,
     lexists,
     real_kind,
-    set_path,
     validate_layout,
     validate_name,
     validate_set,
 )
 from .metadata import list_named_sets, list_project_sources, list_scoped_sets
+from .projection import managed_projection_target, scope_directory
 
 
 def expected_target(root, name):
     validate_name(name)
-    return os.fspath((root / "skillsets" / name / "skills").absolute())
+    return managed_projection_target(root, name)
 
 
 def _inspection_mode(path):
@@ -30,7 +30,9 @@ def _inspection_mode(path):
     except FileNotFoundError:
         return None
     except OSError as error:
-        raise OperationalError(f"could not inspect Codex path {path}: {error}") from error
+        raise OperationalError(
+            f"could not inspect Codex path {path}: {error}"
+        ) from error
 
 
 def skills_directory_at(worktree: Path, *, create=False, strict=False):
@@ -41,7 +43,9 @@ def skills_directory_at(worktree: Path, *, create=False, strict=False):
         mode = _inspection_mode(directory) if strict else None
         exists = mode is not None if strict else lexists(directory)
         if exists:
-            is_directory = stat.S_ISDIR(mode) if strict else real_kind(directory, stat.S_ISDIR)
+            is_directory = (
+                stat.S_ISDIR(mode) if strict else real_kind(directory, stat.S_ISDIR)
+            )
             if not is_directory:
                 raise OperationalError(
                     f"Codex skills container must be a real directory: {directory}"
@@ -58,12 +62,8 @@ def skills_directory_at(worktree: Path, *, create=False, strict=False):
     return skills
 
 
-def _scope_directory(root, scope):
-    return root.parent if scope == "global" else Path.cwd()
-
-
 def codex_skills_directory(root, scope, create):
-    return skills_directory_at(_scope_directory(root, scope), create=create)
+    return skills_directory_at(scope_directory(root, scope), create=create)
 
 
 def canonical_link_at(root: Path, name: str, worktree: Path, *, strict=False):
@@ -84,12 +84,14 @@ def canonical_link_at(root: Path, name: str, worktree: Path, *, strict=False):
         )
     except OSError as error:
         if strict:
-            raise OperationalError(f"could not inspect Codex link {link}: {error}") from error
+            raise OperationalError(
+                f"could not inspect Codex link {link}: {error}"
+            ) from error
         return False
 
 
 def canonical_link(root, name, scope="global"):
-    return canonical_link_at(root, name, _scope_directory(root, scope))
+    return canonical_link_at(root, name, scope_directory(root, scope))
 
 
 def project_installed_at(root, name, worktree):
@@ -141,32 +143,36 @@ def reconcile_at(root: Path, names: tuple, worktree: Path, *, removing=False):
         return (str(error),)
     if skills is None:
         return ()
+    update_link = _remove_named_link if removing else _create_named_link
     errors = []
     for name in names:
-        link = skills / name
-        if removing:
-            try:
-                if not canonical_link_at(root, name, worktree, strict=True):
-                    continue
-                link.unlink()
-            except OperationalError as error:
-                errors.append(str(error))
-            except OSError as error:
-                errors.append(
-                    f"could not disable Codex skillset {name!r}: {link}: {error}"
-                )
-        else:
-            if lexists(link):
-                if not canonical_link_at(root, name, worktree):
-                    errors.append(f"Codex skillset entry already exists: {link}")
-                continue
-            try:
-                os.symlink(expected_target(root, name), link)
-            except OSError as error:
-                errors.append(
-                    f"could not enable Codex skillset {name!r}: {link}: {error}"
-                )
+        problem = update_link(root, name, worktree, skills / name)
+        if problem is not None:
+            errors.append(problem)
     return tuple(errors)
+
+
+def _create_named_link(root, name, worktree, link):
+    if lexists(link):
+        if not canonical_link_at(root, name, worktree):
+            return f"Codex skillset entry already exists: {link}"
+        return None
+    try:
+        os.symlink(expected_target(root, name), link)
+    except OSError as error:
+        return f"could not enable Codex skillset {name!r}: {link}: {error}"
+    return None
+
+
+def _remove_named_link(root, name, worktree, link):
+    try:
+        if canonical_link_at(root, name, worktree, strict=True):
+            link.unlink()
+    except OperationalError as error:
+        return str(error)
+    except OSError as error:
+        return f"could not disable Codex skillset {name!r}: {link}: {error}"
+    return None
 
 
 def _plan_changes(root, names, worktrees, *, removing=False):
@@ -294,9 +300,11 @@ def list_enabled(root, verbose, scope):
         project_names = {source.name for source in inspection.sources}
         list_scoped_sets(
             root,
-            (("g", enabled_names(root, "global")),
-             ("p", [source.name for source in inspection.sources]),
-             ("l", [name for name in local_names if name not in project_names])),
+            (
+                ("g", enabled_names(root, "global")),
+                ("p", [source.name for source in inspection.sources]),
+                ("l", [name for name in local_names if name not in project_names]),
+            ),
             verbose,
             sources=inspection.sources,
         )

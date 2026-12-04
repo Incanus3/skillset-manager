@@ -20,6 +20,12 @@ security boundary: preserve serial functional reliability and proportionate
 recovery from ordinary errors, do not add adversarial filesystem or TOCTOU
 hardening, and treat concurrency as best effort only.
 
+## Before committing
+
+Run the Ruff lint and formatting checks and the file-length check locally
+before creating a commit. Use the commands in the
+[development guide](docs/guides/development.md), which match CI.
+
 ## Mirror upstream vocabulary in wrapper CLIs
 
 When a CLI delegates to another CLI, reuse the upstream command verbs and option names wherever the semantics match.
