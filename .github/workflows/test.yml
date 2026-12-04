@@ -11,6 +11,18 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+      - run: python -m pip install ruff==0.17.6 flake8==7.3.0 flake8-file-length==0.1.0
+      - run: ruff check .
+      - run: ruff format --check lib tests bin/skillset
+      - run: flake8 lib tests bin/skillset
+
   unit-tests:
     name: Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest

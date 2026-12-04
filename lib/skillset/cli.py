@@ -4,7 +4,7 @@ import argparse
 import sys
 from pathlib import Path
 
-from .errors import ClaudeInterrupted, OperationalError
+from .errors import OperationalError, ProjectionInterrupted
 
 
 class SkillsetArgumentParser(argparse.ArgumentParser):
@@ -22,6 +22,39 @@ class SkillsetArgumentParser(argparse.ArgumentParser):
 def parser():
     command_parser = SkillsetArgumentParser(prog="skillset")
     commands = command_parser.add_subparsers(dest="command", required=True)
+    _add_skillset_lifecycle_parsers(commands)
+    _add_codex_parsers(commands)
+    _add_claude_parsers(commands)
+    _add_augment_parsers(commands)
+    commands.add_parser("current", help="print the active skillset name")
+    show_parser = commands.add_parser("show", help="show skills in a skillset")
+    show_parser.add_argument("name", nargs="?")
+    doctor_parser = commands.add_parser("doctor", help="diagnose the managed layout")
+    doctor_parser.add_argument(
+        "--fix",
+        action="store_true",
+        help="create safe missing replacement files after confirmation",
+    )
+    completions_parser = commands.add_parser(
+        "completions", help="emit a shell completion script"
+    )
+    completions_parser.add_argument("shell", choices=("bash", "zsh", "fish"))
+    skills_parser = commands.add_parser(
+        "skills", help="run managed upstream skills", add_help=False
+    )
+    skills_parser.add_argument("arguments", nargs=argparse.REMAINDER)
+    # No help pseudo-action is registered, and an explicit metavar keeps the
+    # hidden command out of argparse's generated public choice list.
+    commands.metavar = "{" + ",".join(commands.choices) + "}"
+    hook_parser = commands.add_parser("_project-hook")
+    hook_parser.add_argument("--harness", choices=("codex", "claude"), default="codex")
+    hook_parser.add_argument("old")
+    hook_parser.add_argument("new")
+    hook_parser.add_argument("flag")
+    return command_parser
+
+
+def _add_skillset_lifecycle_parsers(commands):
     init_parser = commands.add_parser("init", help="adopt existing global skills")
     init_parser.add_argument("name")
     create_parser = commands.add_parser("create", help="create a skillset")
@@ -55,12 +88,11 @@ def parser():
     remove_parser.add_argument("--yes", action="store_true")
     list_parser = commands.add_parser("list", help="list managed skillsets")
     list_parser.add_argument("-v", "--verbose", action="store_true")
-    codex_parser = commands.add_parser(
-        "codex", help="manage Codex-enabled skillsets"
-    )
-    codex_commands = codex_parser.add_subparsers(
-        dest="codex_command", required=True
-    )
+
+
+def _add_codex_parsers(commands):
+    codex_parser = commands.add_parser("codex", help="manage Codex-enabled skillsets")
+    codex_commands = codex_parser.add_subparsers(dest="codex_command", required=True)
     codex_enable_parser = codex_commands.add_parser(
         "enable", help="enable a skillset for Codex"
     )
@@ -95,12 +127,13 @@ def parser():
         default="all",
         project_help="inspect Codex skills across this clone's worktrees",
     )
+
+
+def _add_claude_parsers(commands):
     claude_parser = commands.add_parser(
         "claude", help="manage Claude Code-enabled skillsets"
     )
-    claude_commands = claude_parser.add_subparsers(
-        dest="claude_command", required=True
-    )
+    claude_commands = claude_parser.add_subparsers(dest="claude_command", required=True)
     claude_enable_parser = claude_commands.add_parser(
         "enable", help="enable a skillset for Claude Code"
     )
@@ -135,6 +168,9 @@ def parser():
         default="all",
         project_help="inspect Claude Code skills across this clone's worktrees",
     )
+
+
+def _add_augment_parsers(commands):
     augment_parser = commands.add_parser(
         "augment", help="manage Auggie-enabled skillsets"
     )
@@ -172,6 +208,10 @@ def parser():
         directory=".augment",
         default="all",
     )
+    _add_augment_discovery_parser(augment_commands)
+
+
+def _add_augment_discovery_parser(augment_commands):
     augment_skills_parser = augment_commands.add_parser(
         "skills", help="list effective Auggie skills"
     )
@@ -191,32 +231,6 @@ def parser():
         global_help="filter effective winners from all User roots",
         local_help="filter effective winners from all Workspace roots",
     )
-    commands.add_parser("current", help="print the active skillset name")
-    show_parser = commands.add_parser("show", help="show skills in a skillset")
-    show_parser.add_argument("name", nargs="?")
-    doctor_parser = commands.add_parser("doctor", help="diagnose the managed layout")
-    doctor_parser.add_argument(
-        "--fix",
-        action="store_true",
-        help="create safe missing replacement files after confirmation",
-    )
-    completions_parser = commands.add_parser(
-        "completions", help="emit a shell completion script"
-    )
-    completions_parser.add_argument("shell", choices=("bash", "zsh", "fish"))
-    skills_parser = commands.add_parser(
-        "skills", help="run managed upstream skills", add_help=False
-    )
-    skills_parser.add_argument("arguments", nargs=argparse.REMAINDER)
-    # No help pseudo-action is registered, and an explicit metavar keeps the
-    # hidden command out of argparse's generated public choice list.
-    commands.metavar = "{" + ",".join(commands.choices) + "}"
-    hook_parser = commands.add_parser("_project-hook")
-    hook_parser.add_argument("--harness", choices=("codex", "claude"), default="codex")
-    hook_parser.add_argument("old")
-    hook_parser.add_argument("new")
-    hook_parser.add_argument("flag")
-    return command_parser
 
 
 def add_scope_options(
@@ -257,7 +271,10 @@ def add_scope_options(
     )
     if project_help is not None:
         scope.add_argument(
-            "--project", dest=dest, action="store_const", const="project",
+            "--project",
+            dest=dest,
+            action="store_const",
+            const="project",
             help=project_help,
         )
     command_parser.set_defaults(**{dest: default})
@@ -265,14 +282,21 @@ def add_scope_options(
 
 def dispatch_locked_command(root, arguments, home_lock, lock_file, command_parser):
     if arguments.command == "_project-hook":
-        from . import project
+        return _dispatch_project_hook(root, arguments)
+    elif arguments.command == "codex":
+        return _dispatch_codex(root, arguments)
+    elif arguments.command == "claude":
+        return _dispatch_claude(root, arguments, lock_file)
+    elif arguments.command == "augment":
+        return _dispatch_augment(root, arguments)
+    elif arguments.command == "skills":
+        _dispatch_managed_skills(root, arguments, home_lock, lock_file, command_parser)
+    else:
+        _dispatch_collection_command(root, arguments)
 
-        harness = project.CLAUDE if arguments.harness == "claude" else project.CODEX
-        errors = project.run_hook(
-            root, arguments.old, arguments.new, arguments.flag, harness=harness
-        )
-        return report_command_errors(arguments.command, errors)
-    elif arguments.command == "init":
+
+def _dispatch_collection_command(root, arguments):
+    if arguments.command == "init":
         from .operations import init
 
         init(root, arguments.name)
@@ -298,70 +322,6 @@ def dispatch_locked_command(root, arguments, home_lock, lock_file, command_parse
         from .metadata import list_sets
 
         list_sets(root, arguments.verbose)
-    elif arguments.command == "codex":
-        from . import codex
-
-        if arguments.codex_command == "enable":
-            errors = codex.enable(root, arguments.name, arguments.codex_scope)
-            return report_command_errors(arguments.command, errors)
-        elif arguments.codex_command == "disable":
-            errors = codex.disable(root, arguments.name, arguments.codex_scope)
-            return report_command_errors(arguments.command, errors)
-        elif arguments.codex_command == "list":
-            errors = codex.list_enabled(root, arguments.verbose, arguments.codex_scope)
-            return report_command_errors(arguments.command, errors)
-        else:
-            raise OperationalError(
-                f"unsupported Codex command: {arguments.codex_command}"
-            )
-    elif arguments.command == "claude":
-        from . import claude
-
-        if arguments.claude_command == "enable":
-            errors = claude.enable(root, arguments.name, arguments.claude_scope)
-        elif arguments.claude_command == "disable":
-            errors = claude.disable(root, arguments.name, arguments.claude_scope)
-        elif arguments.claude_command == "list":
-            errors = claude.list_enabled(
-                root, arguments.verbose, arguments.claude_scope,
-                advisory_lock_available=lock_file is not None,
-            )
-        else:
-            raise OperationalError(
-                f"unsupported Claude Code command: {arguments.claude_command}"
-            )
-        return report_command_errors(arguments.command, errors)
-    elif arguments.command == "augment":
-        if arguments.augment_command == "enable":
-            from .augment import enable
-
-            enable(root, arguments.name, arguments.augment_scope)
-        elif arguments.augment_command == "disable":
-            from .augment import disable
-
-            disable(root, arguments.name, arguments.augment_scope)
-        elif arguments.augment_command == "list":
-            from .augment import list_enabled
-
-            list_enabled(root, arguments.verbose, arguments.augment_scope)
-        elif arguments.augment_command == "skills":
-            if arguments.augment_skills_command == "list":
-                from .augment_discovery import list_effective_skills
-
-                list_effective_skills(
-                    root,
-                    arguments.verbose,
-                    arguments.augment_skills_scope,
-                )
-            else:
-                raise OperationalError(
-                    "unsupported Auggie skills command: "
-                    f"{arguments.augment_skills_command}"
-                )
-        else:
-            raise OperationalError(
-                f"unsupported Auggie command: {arguments.augment_command}"
-            )
     elif arguments.command == "current":
         from .metadata import current
 
@@ -370,18 +330,101 @@ def dispatch_locked_command(root, arguments, home_lock, lock_file, command_parse
         from .metadata import show
 
         show(root, arguments.name)
-    elif arguments.command == "skills":
-        from .delegate import delegate_skills
-
-        delegate_skills(
-            root,
-            arguments.arguments,
-            home_lock,
-            lock_file,
-            command_parser,
-        )
     else:
         raise OperationalError(f"unsupported command: {arguments.command}")
+
+
+def _dispatch_managed_skills(root, arguments, home_lock, lock_file, command_parser):
+    from .delegate import delegate_skills
+
+    delegate_skills(
+        root,
+        arguments.arguments,
+        home_lock,
+        lock_file,
+        command_parser,
+    )
+
+
+def _dispatch_project_hook(root, arguments):
+    from . import project
+
+    harness = project.CLAUDE if arguments.harness == "claude" else project.CODEX
+    errors = project.run_hook(root, arguments.flag, harness=harness)
+    return report_command_errors(arguments.command, errors)
+
+
+def _dispatch_codex(root, arguments):
+    from . import codex
+
+    if arguments.codex_command == "enable":
+        errors = codex.enable(root, arguments.name, arguments.codex_scope)
+        return report_command_errors(arguments.command, errors)
+    elif arguments.codex_command == "disable":
+        errors = codex.disable(root, arguments.name, arguments.codex_scope)
+        return report_command_errors(arguments.command, errors)
+    elif arguments.codex_command == "list":
+        errors = codex.list_enabled(root, arguments.verbose, arguments.codex_scope)
+        return report_command_errors(arguments.command, errors)
+    else:
+        raise OperationalError(f"unsupported Codex command: {arguments.codex_command}")
+
+
+def _dispatch_claude(root, arguments, lock_file):
+    if arguments.claude_command == "enable":
+        from .claude import enable
+
+        errors = enable(root, arguments.name, arguments.claude_scope)
+    elif arguments.claude_command == "disable":
+        from .claude import disable
+
+        errors = disable(root, arguments.name, arguments.claude_scope)
+    elif arguments.claude_command == "list":
+        from .claude_listing import list_enabled
+
+        errors = list_enabled(
+            root,
+            arguments.verbose,
+            arguments.claude_scope,
+            advisory_lock_available=lock_file is not None,
+        )
+    else:
+        raise OperationalError(
+            f"unsupported Claude Code command: {arguments.claude_command}"
+        )
+    return report_command_errors(arguments.command, errors)
+
+
+def _dispatch_augment(root, arguments):
+    if arguments.augment_command == "enable":
+        from .augment import enable
+
+        enable(root, arguments.name, arguments.augment_scope)
+    elif arguments.augment_command == "disable":
+        from .augment import disable
+
+        disable(root, arguments.name, arguments.augment_scope)
+    elif arguments.augment_command == "list":
+        from .augment_listing import list_enabled
+
+        list_enabled(root, arguments.verbose, arguments.augment_scope)
+    elif arguments.augment_command == "skills":
+        if arguments.augment_skills_command == "list":
+            from .augment_discovery import list_effective_skills
+
+            list_effective_skills(
+                root,
+                arguments.verbose,
+                arguments.augment_skills_scope,
+            )
+        else:
+            raise OperationalError(
+                f"unsupported Auggie skills command: {arguments.augment_skills_command}"
+            )
+    else:
+        raise OperationalError(
+            f"unsupported Auggie command: {arguments.augment_command}"
+        )
 
 
 def run_managed_command(root, arguments, command_parser):
@@ -390,13 +433,13 @@ def run_managed_command(root, arguments, command_parser):
         and arguments.augment_command == "skills"
         and arguments.augment_skills_command == "list"
     )
-    inspection = arguments.command in {"list", "current", "show"} or (
-        arguments.command == "codex" and arguments.codex_command == "list"
-    ) or (
-        arguments.command == "claude" and arguments.claude_command == "list"
-    ) or (
-        arguments.command == "augment" and arguments.augment_command == "list"
-    ) or augment_discovery
+    inspection = (
+        arguments.command in {"list", "current", "show"}
+        or (arguments.command == "codex" and arguments.codex_command == "list")
+        or (arguments.command == "claude" and arguments.claude_command == "list")
+        or (arguments.command == "augment" and arguments.augment_command == "list")
+        or augment_discovery
+    )
     from .layout import (
         discovery_operation_lock,
         operation_lock,
@@ -451,7 +494,7 @@ def main():
     root = Path.home() / ".agents"
     try:
         return run_managed_command(root, arguments, command_parser)
-    except ClaudeInterrupted as error:
+    except ProjectionInterrupted as error:
         from .metadata import printable_text
 
         print(
@@ -465,7 +508,7 @@ def main():
     except KeyboardInterrupt:
         print("skillset: interrupted", file=sys.stderr)
         return 130
-    except Exception as error:
+    except Exception as error:  # noqa: BLE001 - format unexpected failures at the CLI boundary.
         print(
             format_command_error(arguments.command, error, unexpected=True),
             file=sys.stderr,

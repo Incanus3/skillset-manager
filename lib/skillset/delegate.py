@@ -4,7 +4,6 @@ import sys
 from .errors import OperationalError
 from .layout import set_mode, validate_layout
 
-
 SCOPED_SKILLS_COMMANDS = {"add", "list", "ls", "remove", "rm", "update"}
 SCOPE_FREE_SKILLS_COMMANDS = {"find", "use", "init"}
 
@@ -58,8 +57,6 @@ def delegate_skills(root, arguments, home_lock, lock_file, command_parser):
     os.set_inheritable(home_lock, True)
     os.set_inheritable(lock_file.fileno(), True)
     try:
-        os.execvpe(
-            "npx", ["npx", "skills", *upstream_arguments], child_environment
-        )
+        os.execvpe("npx", ["npx", "skills", *upstream_arguments], child_environment)
     except OSError as error:
         raise OperationalError(f"could not execute npx skills: {error}") from error

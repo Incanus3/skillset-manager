@@ -29,17 +29,11 @@ def discovery_roots(root):
     workspace = Path.cwd()
     return (
         DiscoveryRoot("User/.augment", "global", home / ".augment" / "skills"),
-        DiscoveryRoot(
-            "Workspace/.augment", "local", workspace / ".augment" / "skills"
-        ),
+        DiscoveryRoot("Workspace/.augment", "local", workspace / ".augment" / "skills"),
         DiscoveryRoot("User/.claude", "global", home / ".claude" / "skills"),
-        DiscoveryRoot(
-            "Workspace/.claude", "local", workspace / ".claude" / "skills"
-        ),
+        DiscoveryRoot("Workspace/.claude", "local", workspace / ".claude" / "skills"),
         DiscoveryRoot("User/.agents", "global", home / ".agents" / "skills"),
-        DiscoveryRoot(
-            "Workspace/.agents", "local", workspace / ".agents" / "skills"
-        ),
+        DiscoveryRoot("Workspace/.agents", "local", workspace / ".agents" / "skills"),
     )
 
 
@@ -60,31 +54,35 @@ def skill_candidates(source):
         ) from error
     candidates = []
     for entry in entries:
-        try:
-            metadata = entry.stat()
-        except FileNotFoundError:
-            candidates.append(
-                EffectiveSkill(entry.name, source, entry, "missing target")
-            )
-            continue
-        except OSError as error:
-            raise OperationalError(
-                f"could not inspect Auggie skill candidate {entry}: {error}"
-            ) from error
-        if not stat.S_ISDIR(metadata.st_mode):
-            continue
-        skill_file = entry / "SKILL.md"
-        try:
-            skill_metadata = skill_file.stat()
-        except FileNotFoundError:
-            continue
-        except OSError as error:
-            raise OperationalError(
-                f"could not inspect Auggie skill candidate {skill_file}: {error}"
-            ) from error
-        if stat.S_ISREG(skill_metadata.st_mode):
-            candidates.append(EffectiveSkill(entry.name, source, entry))
+        candidate = _inspect_skill_candidate(source, entry)
+        if candidate is not None:
+            candidates.append(candidate)
     return tuple(candidates)
+
+
+def _inspect_skill_candidate(source, entry):
+    try:
+        metadata = entry.stat()
+    except FileNotFoundError:
+        return EffectiveSkill(entry.name, source, entry, "missing target")
+    except OSError as error:
+        raise OperationalError(
+            f"could not inspect Auggie skill candidate {entry}: {error}"
+        ) from error
+    if not stat.S_ISDIR(metadata.st_mode):
+        return None
+    skill_file = entry / "SKILL.md"
+    try:
+        skill_metadata = skill_file.stat()
+    except FileNotFoundError:
+        return None
+    except OSError as error:
+        raise OperationalError(
+            f"could not inspect Auggie skill candidate {skill_file}: {error}"
+        ) from error
+    if stat.S_ISREG(skill_metadata.st_mode):
+        return EffectiveSkill(entry.name, source, entry)
+    return None
 
 
 def effective_skills(root):
@@ -142,12 +140,12 @@ def render_skill_table(rows, output):
     divider = metadata.styled("|", metadata.DIM, colored)
     plain_header = " | ".join(
         metadata.pad_display(header, width)
-        for header, width in zip(headers, widths)
+        for header, width in zip(headers, widths, strict=True)
     )
     header_cells = tuple(
         metadata.styled(header, metadata.BOLD, colored)
         + metadata.pad_display("", width - metadata.display_width(header))
-        for header, width in zip(headers, widths)
+        for header, width in zip(headers, widths, strict=True)
     )
     print(f" {divider} ".join(header_cells), file=output)
     separator = "".join("|" if character == "|" else "-" for character in plain_header)
@@ -156,28 +154,32 @@ def render_skill_table(rows, output):
         separator = separator[:terminal_width]
     print(metadata.styled(separator, metadata.DIM, colored), file=output)
     for skill, source, directory, reason in rows:
-        color = metadata.RED if reason is not None else metadata.CYAN
-        skill_cell = metadata.styled(skill, color, colored)
-        skill_cell += metadata.pad_display(
-            "", widths[0] - metadata.display_width(skill)
+        _render_skill_row(
+            skill, source, directory, reason, widths, divider, colored, output
         )
-        source_cell = (
-            metadata.styled(source, metadata.RED, colored)
-            if reason is not None
-            else style_source(source, colored)
-        )
-        source_cell += metadata.pad_display(
-            "", widths[1] - metadata.display_width(source)
-        )
-        directory_cell = (
-            metadata.styled(directory, metadata.RED, colored)
-            if reason is not None
-            else directory
-        )
-        print(
-            f"{skill_cell} {divider} {source_cell} {divider} {directory_cell}",
-            file=output,
-        )
+
+
+def _render_skill_row(
+    skill, source, directory, reason, widths, divider, colored, output
+):
+    color = metadata.RED if reason is not None else metadata.CYAN
+    skill_cell = metadata.styled(skill, color, colored)
+    skill_cell += metadata.pad_display("", widths[0] - metadata.display_width(skill))
+    source_cell = (
+        metadata.styled(source, metadata.RED, colored)
+        if reason is not None
+        else style_source(source, colored)
+    )
+    source_cell += metadata.pad_display("", widths[1] - metadata.display_width(source))
+    directory_cell = (
+        metadata.styled(directory, metadata.RED, colored)
+        if reason is not None
+        else directory
+    )
+    print(
+        f"{skill_cell} {divider} {source_cell} {divider} {directory_cell}",
+        file=output,
+    )
 
 
 def render_verbose_skill_line(skill, source, directory, reason, colored):
@@ -206,7 +208,9 @@ def list_effective_skills(root, verbose, scope, output=None):
         key=lambda item: (display_source_label(item[0].source.label), str(item[1])),
     ):
         skill_file = skill.path / "SKILL.md"
-        displayed_directory = metadata.printable_text(display_skill_path(directory, home))
+        displayed_directory = metadata.printable_text(
+            display_skill_path(directory, home)
+        )
         if skill.reason is not None:
             displayed_directory = f"[broken: {skill.reason}] {displayed_directory}"
         rows.append(
@@ -236,7 +240,5 @@ def list_effective_skills(root, verbose, scope, output=None):
             f"  resolved directory: {metadata.printable_text(directory)}",
             file=output,
         )
-        print(
-            f"  resolved SKILL.md: {metadata.printable_text(skill_file.resolve())}",
-            file=output,
-        )
+        resolved_skill_file = metadata.printable_text(skill_file.resolve())
+        print(f"  resolved SKILL.md: {resolved_skill_file}", file=output)

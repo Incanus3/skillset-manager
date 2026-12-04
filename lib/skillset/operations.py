@@ -1,24 +1,26 @@
+import json
 import os
 import shutil
 import stat
 import sys
-import json
 
-from .augment import global_registration_blocker as augment_registration_blocker
+from .augment_lifecycle import (
+    global_registration_blocker as augment_registration_blocker,
+)
 from .claude import global_registration_blocker
 from .codex import canonical_link
 from .errors import OperationalError
 from .layout import (
+    MANUAL_MARKER,
+    MANUAL_SENTINEL,
+    USE_STAGING,
     canonical_alias,
     configured_skillsets_directory,
     ensure_manual_sentinel,
     lexists,
-    MANUAL_MARKER,
-    MANUAL_SENTINEL,
     real_kind,
-    set_path,
     set_mode,
-    USE_STAGING,
+    set_path,
     validate_layout,
     validate_lockfile,
     validate_name,
@@ -38,7 +40,9 @@ def preflight_init(root, name):
         root / ".skillset-use.staging",
     ):
         if lexists(managed):
-            raise OperationalError(f"partial or existing managed layout found at {managed}")
+            raise OperationalError(
+                f"partial or existing managed layout found at {managed}"
+            )
     skills = root / "skills"
     lockfile = root / ".skill-lock.json"
     if lexists(skills) and not real_kind(skills, stat.S_ISDIR):
@@ -62,7 +66,7 @@ def cleanup_init_aliases(aliases):
                 alias.unlink()
             elif lexists(alias):
                 raise OSError(f"unexpected entry blocks rollback at {alias}")
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - continue rolling back other aliases.
             problems.append(f"could not remove {alias}: {error}")
     return problems
 
@@ -87,7 +91,7 @@ def restore_init_contents(root, target, had_skills, had_lock):
                     shutil.rmtree(staged)
                 else:
                     staged.unlink()
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - restore the remaining staged entries.
             problems.append(f"could not restore {original}: {error}")
     return problems
 
@@ -108,33 +112,31 @@ def rollback_init(
         try:
             if lexists(target):
                 target.rmdir()
-        except Exception as error:
+        except Exception as error:  # noqa: BLE001 - continue with container cleanup.
             problems.append(f"could not remove {target}: {error}")
 
     skillsets = root / "skillsets"
     if not container_unowned:
         try:
-            if configured is None:
-                if lexists(skillsets):
-                    if not real_kind(skillsets, stat.S_ISDIR):
-                        raise OSError(
-                            f"unexpected entry blocks rollback at {skillsets}"
-                        )
-                    skillsets.rmdir()
-            elif skillsets.is_symlink() and os.readlink(skillsets) == os.fspath(
-                configured
-            ):
-                skillsets.unlink()
-            elif lexists(skillsets):
-                raise OSError(f"unexpected entry blocks rollback at {skillsets}")
-        except Exception as error:
+            _remove_init_container(skillsets, configured)
+        except Exception as error:  # noqa: BLE001 - report this alongside other rollback failures.
             problems.append(f"could not remove {skillsets}: {error}")
     return problems
 
 
-def materialize_initial_set(
-    root, target, had_skills, had_lock, configured, init_state
-):
+def _remove_init_container(skillsets, configured):
+    if configured is None:
+        if lexists(skillsets):
+            if not real_kind(skillsets, stat.S_ISDIR):
+                raise OSError(f"unexpected entry blocks rollback at {skillsets}")
+            skillsets.rmdir()
+    elif skillsets.is_symlink() and os.readlink(skillsets) == os.fspath(configured):
+        skillsets.unlink()
+    elif lexists(skillsets):
+        raise OSError(f"unexpected entry blocks rollback at {skillsets}")
+
+
+def materialize_initial_set(root, target, had_skills, had_lock, configured, init_state):
     skillsets = root / "skillsets"
     try:
         if configured is None:
@@ -204,7 +206,9 @@ def init(root, name):
             ) from error
         if isinstance(error, KeyboardInterrupt):
             raise
-        raise OperationalError(f"initialization failed and was rolled back: {error}") from error
+        raise OperationalError(
+            f"initialization failed and was rolled back: {error}"
+        ) from error
 
 
 def populate_staged_set(staging, source_path, manual):
@@ -233,13 +237,13 @@ def create(root, name, source, manual=False):
         validate_name(source)
     validate_layout(root)
     destination = set_path(root, name)
-    staging = (
-        validate_skillsets_directory(root) / f".skillset-create-{name}.staging"
-    )
+    staging = validate_skillsets_directory(root) / f".skillset-create-{name}.staging"
     if lexists(destination):
         raise OperationalError(f"skillset already exists: {destination}")
     if lexists(staging):
-        raise OperationalError(f"stale create staging path must be recovered: {staging}")
+        raise OperationalError(
+            f"stale create staging path must be recovered: {staging}"
+        )
     source_path = validate_set(root, source) if source is not None else None
     if source_path is not None:
         manual = set_mode(root, source) == "manual"
@@ -273,7 +277,9 @@ def write_use_staging(path, record):
             handle.flush()
             os.fsync(handle.fileno())
     except OSError as error:
-        raise OperationalError(f"could not record activation intent at {path}: {error}") from error
+        raise OperationalError(
+            f"could not record activation intent at {path}: {error}"
+        ) from error
 
 
 def replace_alias(root, name, target):
@@ -317,7 +323,9 @@ def use(root, name):
         if not canonical_alias(active, new_active) or not canonical_alias(
             root / ".skill-lock.json", new_lock
         ):
-            raise OperationalError("activation aliases did not reach their intended targets")
+            raise OperationalError(
+                "activation aliases did not reach their intended targets"
+            )
         staging.unlink()
     except Exception as error:
         raise OperationalError(
@@ -332,7 +340,7 @@ def cleanup_rename_staging(staging, target):
         return f"refused to remove noncanonical staging path {staging}"
     try:
         staging.unlink()
-    except (Exception, KeyboardInterrupt) as error:
+    except (Exception, KeyboardInterrupt) as error:  # noqa: BLE001 - check if cleanup completed.
         if lexists(staging):
             return f"could not remove canonical staging symlink {staging}: {error}"
     return None
@@ -360,7 +368,7 @@ def rollback_active_rename_directory(
     if not lexists(old) and set_is_valid(root, new_name):
         try:
             os.rename(new, old)
-        except (Exception, KeyboardInterrupt) as rollback_error:
+        except (Exception, KeyboardInterrupt) as rollback_error:  # noqa: BLE001 - verify the resulting layout below.
             problems.append(f"could not roll back {new} to {old}: {rollback_error}")
     elif not (set_is_valid(root, old_name) and not lexists(new)):
         problems.append(f"could not safely roll back {new} to {old}")
@@ -397,9 +405,7 @@ def recover_active_rename(root, old_name, new_name, error):
 
     if active_rename_committed(root, new_name, active, new_target):
         if cleanup_problem is not None:
-            incomplete_active_rename(
-                error, old, new, active, [cleanup_problem]
-            )
+            incomplete_active_rename(error, old, new, active, [cleanup_problem])
         if isinstance(error, KeyboardInterrupt):
             raise error
         return
@@ -437,13 +443,13 @@ def rename_active_set(root, old, new, old_name, new_name):
         raise OperationalError(f"stale use staging path must be recovered: {staging}")
     try:
         os.rename(old, new)
-    except (Exception, KeyboardInterrupt) as error:
+    except (Exception, KeyboardInterrupt) as error:  # noqa: BLE001 - inspect state after a failed move.
         recover_active_rename(root, old_name, new_name, error)
         return
     try:
         os.symlink(f"skillsets/{new_name}", staging)
         os.replace(staging, root / "active")
-    except (Exception, KeyboardInterrupt) as error:
+    except (Exception, KeyboardInterrupt) as error:  # noqa: BLE001 - recover after a failed alias update.
         recover_active_rename(root, old_name, new_name, error)
 
 
@@ -451,52 +457,16 @@ def refuse_enabled_lifecycle(root, name, action):
     codex_enabled = canonical_link(root, name)
     claude_blocker = global_registration_blocker(root, name)
     augment_blocker = augment_registration_blocker(root, name)
-    if (
-        not codex_enabled
-        and claude_blocker is None
-        and augment_blocker is None
-    ):
+    if not codex_enabled and claude_blocker is None and augment_blocker is None:
         return
-    malformed = next(
-        (
-            ("Claude Code", claude_blocker, ".claude")
-            for claude_blocker in (claude_blocker,)
-            if claude_blocker is not None and not claude_blocker.enabled
-        ),
-        None,
-    ) or next(
-        (
-            ("Auggie", augment_blocker, ".augment")
-            for augment_blocker in (augment_blocker,)
-            if augment_blocker is not None and not augment_blocker.enabled
-        ),
-        None,
-    )
-    if malformed is not None:
-        product, blocker, directory = malformed
-        if getattr(blocker, "incomplete_projection", False):
-            raise OperationalError(
-                f"cannot {action} skillset {name!r}; incomplete {product} "
-                f"projection state at {blocker.path}. Rerun `skillset "
-                f"augment enable {name}` or `skillset augment disable {name}` "
-                "to recover it first"
+    for product, blocker, directory in (
+        ("Claude Code", claude_blocker, ".claude"),
+        ("Auggie", augment_blocker, ".augment"),
+    ):
+        if blocker is not None and not blocker.enabled:
+            _refuse_malformed_registration(
+                root, name, action, codex_enabled, product, blocker, directory
             )
-        blocker_kind = (
-            "registration"
-            if blocker.path == root.parent / directory / ".skillsets" / name
-            else "container"
-        )
-        codex_blocker = "Codex is enabled, and " if codex_enabled else ""
-        remediation = (
-            "Disable Codex and repair"
-            if codex_enabled
-            else "You must repair"
-        )
-        raise OperationalError(
-            f"cannot {action} skillset {name!r}; {codex_blocker}{product} "
-            f"registration state cannot be verified at {blocker.path}. "
-            f"{remediation} the {product} {blocker_kind} first"
-        )
     integrations = []
     if codex_enabled:
         integrations.append("Codex")
@@ -506,8 +476,31 @@ def refuse_enabled_lifecycle(root, name, action):
         integrations.append("Auggie")
     joined = " and ".join(integrations)
     raise OperationalError(
-        f"cannot {action} {joined}-enabled skillset {name!r}; "
-        "disable it first"
+        f"cannot {action} {joined}-enabled skillset {name!r}; disable it first"
+    )
+
+
+def _refuse_malformed_registration(
+    root, name, action, codex_enabled, product, blocker, directory
+):
+    if getattr(blocker, "incomplete_projection", False):
+        raise OperationalError(
+            f"cannot {action} skillset {name!r}; incomplete {product} "
+            f"projection state at {blocker.path}. Rerun `skillset "
+            f"augment enable {name}` or `skillset augment disable {name}` "
+            "to recover it first"
+        )
+    blocker_kind = (
+        "registration"
+        if blocker.path == root.parent / directory / ".skillsets" / name
+        else "container"
+    )
+    codex_blocker = "Codex is enabled, and " if codex_enabled else ""
+    remediation = "Disable Codex and repair" if codex_enabled else "You must repair"
+    raise OperationalError(
+        f"cannot {action} skillset {name!r}; {codex_blocker}{product} "
+        f"registration state cannot be verified at {blocker.path}. "
+        f"{remediation} the {product} {blocker_kind} first"
     )
 
 
@@ -553,4 +546,6 @@ def remove(root, name, confirmed):
     try:
         shutil.rmtree(target)
     except Exception as error:
-        raise OperationalError(f"could not remove skillset {name!r}: {error}") from error
+        raise OperationalError(
+            f"could not remove skillset {name!r}: {error}"
+        ) from error
